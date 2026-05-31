@@ -19,7 +19,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import NetInfo from '@react-native-community/netinfo';
+import {StatusBar} from 'expo-status-bar';
+import * as Network from 'expo-network';
 
 import {
   startServer,
@@ -73,26 +74,22 @@ export default function App() {
     addLog('系统启动');
     addLog('正在初始化音频模块...');
     initAudio();
-    addLog('✓ 音频模块就绪');
+    addLog('✓ 音频模块就绪（振动）');
 
     addLog('正在获取手机IP...');
-    NetInfo.fetch().then(state => {
-      const ip =
-        (state.details as {ipAddress?: string} | null)?.ipAddress ?? '--';
-      setMyIp(ip);
-      addLog(`✓ 手机IP: ${ip}`);
-      addLog(`  → STM32代码中 PHONE_IP 填写此IP`);
-      addLog(`手机需连接 WiFi: "${AP_SSID}"`);
-      addLog('点击"启动服务器"开始监听STM32数据');
-    });
-
-    // Listen for WiFi changes
-    const unsubscribe = NetInfo.addEventListener(state => {
-      const ip =
-        (state.details as {ipAddress?: string} | null)?.ipAddress ?? '--';
-      setMyIp(ip);
-    });
-    return unsubscribe;
+    Network.getIpAddressAsync()
+      .then(ip => {
+        const addr = ip ?? '--';
+        setMyIp(addr);
+        addLog(`✓ 手机IP: ${addr}`);
+        addLog(`  → STM32代码中 PHONE_IP 填写此IP`);
+        addLog(`手机需连接 WiFi: "${AP_SSID}"`);
+        addLog('点击"启动服务器"开始监听STM32数据');
+      })
+      .catch(() => {
+        setMyIp('获取失败');
+        addLog('✗ IP获取失败，请检查WiFi连接');
+      });
   }, [addLog]);
 
   const handleSensorData = useCallback((data: SensorData) => {
@@ -138,6 +135,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.safe}>
+      <StatusBar style="auto" />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
