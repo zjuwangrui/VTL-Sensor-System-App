@@ -2,7 +2,15 @@ import TcpSocket from 'react-native-tcp-socket';
 
 export type SensorData = {
   voltage: number;
+  light: number;
+  temp: number;
   led: boolean;
+};
+
+export type Thresholds = {
+  voltage: number;
+  light: number;
+  temp: number;
 };
 
 export type ServerCallbacks = {
@@ -29,7 +37,7 @@ function parseHttpBody(raw: string): string | null {
 
   const contentLength = parseInt(match[1], 10);
   const bodyStart = headerEnd + 4;
-  if (raw.length - bodyStart < contentLength) return null; // incomplete
+  if (raw.length - bodyStart < contentLength) return null;
 
   return raw.substring(bodyStart, bodyStart + contentLength);
 }
@@ -47,7 +55,7 @@ function buildHttpResponse(body: string): string {
 
 export function startServer(
   port: number,
-  getThreshold: () => number,
+  getThresholds: () => Thresholds,
   callbacks: ServerCallbacks,
 ): void {
   if (server) return;
@@ -67,21 +75,26 @@ export function startServer(
       socketBuffers.set(socketId, accumulated);
 
       const body = parseHttpBody(accumulated);
-      if (body === null) return; // wait for more data
+      if (body === null) return;
 
-      // Reset buffer
       socketBuffers.set(socketId, '');
 
       try {
         const parsed = JSON.parse(body);
         const sensorData: SensorData = {
           voltage: typeof parsed.v === 'number' ? parsed.v : parseFloat(parsed.v) || 0,
+          light: typeof parsed.light === 'number' ? parsed.light : parseInt(parsed.light, 10) || 0,
+          temp: typeof parsed.temp === 'number' ? Math.round(parsed.temp) : parseInt(parsed.temp, 10) || 0,
           led: parsed.led === 1 || parsed.led === true,
         };
         callbacks.onData(sensorData);
 
-        const thr = getThreshold();
-        const responseBody = JSON.stringify({thr: parseFloat(thr.toFixed(3))});
+        const t = getThresholds();
+        const responseBody = JSON.stringify({
+          thr: parseFloat(t.voltage.toFixed(3)),
+          light_thr: Math.round(t.light),
+          temp_thr: Math.round(t.temp),
+        });
         socket.write(buildHttpResponse(responseBody));
         socket.destroy();
       } catch {

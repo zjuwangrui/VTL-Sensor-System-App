@@ -3,13 +3,16 @@
  *
  * 架构：
  *  手机做 HTTP 服务器（port 8080）
- *  STM32 + ESP8266 (AP模式) 每秒 POST 电压数据
- *  手机在 HTTP 响应中回传阈值
+ *  STM32 + ESP8266 (AP模式) 每秒 POST 电压+光照数据
+ *  手机在 HTTP 响应中回传电压阈值和光照阈值
  *
  * 网络拓扑：
  *  ESP8266 AP: SSID=STM32_Sensor  PWD=12345678
  *  手机连上此热点后 IP 通常为 192.168.4.2
  *  STM32代码中 PHONE_IP 对应这里显示的手机IP
+ *
+ * 收到格式: {"v":x.xxx,"led":0,"light":1234,"temp":25}
+ * 回复格式: {"thr":1.500,"light_thr":2000,"temp_thr":30}
  */
 import React, {useState, useCallback, useRef, useEffect} from 'react';
 import {
@@ -30,17 +33,25 @@ import {
 import {initAudio, playAlert, stopAlert} from './src/services/AudioService';
 import StatusLog from './src/components/StatusLog';
 import VoltageCard from './src/components/VoltageCard';
+import LightCard from './src/components/LightCard';
+import TemperatureCard from './src/components/TemperatureCard';
 import ThresholdControl from './src/components/ThresholdControl';
 import ConnectionInfo from './src/components/ConnectionInfo';
 
 const SERVER_PORT = 8080;
-const DEFAULT_THRESHOLD = 1.65;
+const DEFAULT_VOLTAGE_THRESHOLD = 1.65;
+const DEFAULT_LIGHT_THRESHOLD = 2000;
+const DEFAULT_TEMP_THRESHOLD = 30;
 const AP_SSID = 'STM32_Sensor';
 const MAX_LOGS = 60;
 
 export default function App() {
   const [voltage, setVoltage] = useState<number | null>(null);
-  const [threshold, setThreshold] = useState(DEFAULT_THRESHOLD);
+  const [lightLevel, setLightLevel] = useState<number | null>(null);
+  const [temp, setTemp] = useState<number | null>(null);
+  const [threshold, setThreshold] = useState(DEFAULT_VOLTAGE_THRESHOLD);
+  const [lightThreshold, setLightThreshold] = useState(DEFAULT_LIGHT_THRESHOLD);
+  const [tempThreshold, setTempThreshold] = useState(DEFAULT_TEMP_THRESHOLD);
   const [alertEnabled, setAlertEnabled] = useState(true);
   const [myIp, setMyIp] = useState('--');
   const [serverRunning, setServerRunning] = useState(false);
@@ -49,19 +60,17 @@ export default function App() {
   const [logs, setLogs] = useState<string[]>([]);
 
   const thresholdRef = useRef(threshold);
+  const lightThresholdRef = useRef(lightThreshold);
+  const tempThresholdRef = useRef(tempThreshold);
   const alertEnabledRef = useRef(alertEnabled);
-  // 防止每秒重复播放：记录上次播放时间
-  const lastAlertRef = useRef(0);
   const wasAboveRef = useRef(false);
-  const ALERT_COOLDOWN_MS = 4000;
+  const aboveThresholdRef = useRef(false);
+  const alertFinishCbRef = useRef<() => void>(() => {});
 
-  useEffect(() => {
-    thresholdRef.current = threshold;
-  }, [threshold]);
-
-  useEffect(() => {
-    alertEnabledRef.current = alertEnabled;
-  }, [alertEnabled]);
+  useEffect(() => { thresholdRef.current = threshold; }, [threshold]);
+  useEffect(() => { lightThresholdRef.current = lightThreshold; }, [lightThreshold]);
+  useEffect(() => { tempThresholdRef.current = tempThreshold; }, [tempThreshold]);
+  useEffect(() => { alertEnabledRef.current = alertEnabled; }, [alertEnabled]);
 
   const addLog = useCallback((msg: string) => {
     const t = new Date().toLocaleTimeString('zh-CN', {hour12: false});
@@ -71,7 +80,18 @@ export default function App() {
     });
   }, []);
 
-  // Init
+  // 音频播完后：仍超阈值则循环，否则结束
+  useEffect(() => {
+    function onAlertFinish() {
+      addLog('✓ 提示音播放完毕');
+      if (aboveThresholdRef.current && alertEnabledRef.current) {
+        playAlert(() => {}, onAlertFinish, () => {});
+      }
+    }
+    alertFinishCbRef.current = onAlertFinish;
+  }, [addLog]);
+
+  // 初始化
   useEffect(() => {
     addLog('系统启动');
     addLog('正在初始化音频模块...');
@@ -96,28 +116,30 @@ export default function App() {
 
   const handleSensorData = useCallback((data: SensorData) => {
     setVoltage(data.voltage);
+    setLightLevel(data.light);
+    setTemp(data.temp);
     setLastUpdate(new Date());
 
-    const above = data.voltage > thresholdRef.current;
+    const voltExceeded = data.voltage > thresholdRef.current;
+    const lightExceeded = data.light > lightThresholdRef.current;
+    const tempExceeded = data.temp > tempThresholdRef.current;
+    const above = voltExceeded || lightExceeded || tempExceeded;
+    aboveThresholdRef.current = above;
 
-    if (above && alertEnabledRef.current) {
-      // 超阈值：首次触发或冷却结束后播放
-      const now = Date.now();
-      if (now - lastAlertRef.current > ALERT_COOLDOWN_MS) {
-        lastAlertRef.current = now;
-        addLog(
-          `⚠ 超阈值: ${data.voltage.toFixed(3)} V > ${thresholdRef.current.toFixed(3)} V`,
-        );
-        playAlert(
-          () => addLog('♪ 提示音播放中...'),
-          () => addLog('✓ 提示音播放完毕'),
-          () => addLog('⚠ 超阈值（未找到音频文件 songbie_render.wav）'),
-        );
-      }
+    if (above && !wasAboveRef.current && alertEnabledRef.current) {
+      const parts: string[] = [];
+      if (voltExceeded) parts.push(`电压 ${data.voltage.toFixed(3)} V > ${thresholdRef.current.toFixed(3)} V`);
+      if (lightExceeded) parts.push(`光照 ${data.light} > ${lightThresholdRef.current}`);
+      if (tempExceeded) parts.push(`温度 ${data.temp}°C > ${tempThresholdRef.current}°C`);
+      addLog(`⚠ 超阈值: ${parts.join(' 且 ')}`);
+      playAlert(
+        () => addLog('♪ 提示音播放中...'),
+        alertFinishCbRef.current,
+        () => addLog('⚠ 超阈值（未找到音频文件 songbie_render.wav）'),
+      );
     } else if (!above && wasAboveRef.current) {
-      // 从超阈值跌回正常：立即停止音乐
       stopAlert();
-      addLog(`✓ 恢复正常: ${data.voltage.toFixed(3)} V ≤ ${thresholdRef.current.toFixed(3)} V，已停止提示音`);
+      addLog('✓ 恢复正常，已停止提示音');
     }
 
     wasAboveRef.current = above;
@@ -131,28 +153,37 @@ export default function App() {
       addLog('--- 服务器已停止 ---');
     } else {
       addLog('正在启动TCP服务器...');
-      startServer(SERVER_PORT, () => thresholdRef.current, {
-        onData: handleSensorData,
-        onLog: addLog,
-        onClientConnect: addr => {
-          setStm32Connected(true);
-          addLog(`✓ STM32已连接 (${addr})`);
+      startServer(
+        SERVER_PORT,
+        () => ({voltage: thresholdRef.current, light: lightThresholdRef.current, temp: tempThresholdRef.current}),
+        {
+          onData: handleSensorData,
+          onLog: addLog,
+          onClientConnect: addr => {
+            setStm32Connected(true);
+            addLog(`✓ STM32已连接 (${addr})`);
+          },
+          onClientDisconnect: () => {},
         },
-        onClientDisconnect: () => {
-          // STM32每次请求完毕会断开连接，这是正常的短连接行为
-        },
-      });
+      );
       setServerRunning(true);
     }
   }, [serverRunning, addLog, handleSensorData]);
 
-  const handleThresholdChange = useCallback(
-    (val: number) => {
-      setThreshold(val);
-      addLog(`阈值更新: ${val.toFixed(3)} V (将在下次STM32请求时下发)`);
-    },
-    [addLog],
-  );
+  const handleThresholdChange = useCallback((val: number) => {
+    setThreshold(val);
+    addLog(`电压阈值更新: ${val.toFixed(3)} V (下次STM32请求时下发)`);
+  }, [addLog]);
+
+  const handleLightThresholdChange = useCallback((val: number) => {
+    setLightThreshold(val);
+    addLog(`光照阈值更新: ${val} (下次STM32请求时下发)`);
+  }, [addLog]);
+
+  const handleTempThresholdChange = useCallback((val: number) => {
+    setTempThreshold(val);
+    addLog(`温度阈值更新: ${val}°C (下次STM32请求时下发)`);
+  }, [addLog]);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -178,14 +209,29 @@ export default function App() {
           lastUpdate={lastUpdate}
         />
 
+        <LightCard
+          lightLevel={lightLevel}
+          threshold={lightThreshold}
+          lastUpdate={lastUpdate}
+        />
+
+        <TemperatureCard
+          temp={temp}
+          threshold={tempThreshold}
+          lastUpdate={lastUpdate}
+        />
+
         <ThresholdControl
           threshold={threshold}
+          lightThreshold={lightThreshold}
+          tempThreshold={tempThreshold}
           alertEnabled={alertEnabled}
           onThresholdChange={handleThresholdChange}
+          onLightThresholdChange={handleLightThresholdChange}
+          onTempThresholdChange={handleTempThresholdChange}
           onAlertToggle={v => setAlertEnabled(v)}
         />
 
-        {/* 状态日志 */}
         <View style={styles.logCard}>
           <Text style={styles.logTitle}>状态日志</Text>
           <View style={styles.logBox}>
