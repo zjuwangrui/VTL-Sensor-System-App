@@ -4,20 +4,21 @@ import {View, Text, StyleSheet} from 'react-native';
 type Props = {
   voltage: number | null;
   threshold: number;
-  ledOn: boolean;
   lastUpdate: Date | null;
 };
 
-export default function VoltageCard({voltage, threshold, ledOn, lastUpdate}: Props) {
+export default function VoltageCard({voltage, threshold, lastUpdate}: Props) {
   const voltageStr = voltage !== null ? voltage.toFixed(3) : '---';
   const progress = voltage !== null ? Math.min(voltage / 3.3, 1) : 0;
+  const exceeded = voltage !== null && voltage > threshold;
 
   return (
     <View style={styles.card}>
       <Text style={styles.title}>传感器读数</Text>
 
-      {/* 电压数值 */}
-      <Text style={styles.voltageText}>{voltageStr} V</Text>
+      <Text style={[styles.voltageText, {color: exceeded ? '#D32F2F' : '#1565C0'}]}>
+        {voltageStr} V
+      </Text>
 
       {/* 进度条 */}
       <View style={styles.barBg}>
@@ -26,7 +27,7 @@ export default function VoltageCard({voltage, threshold, ledOn, lastUpdate}: Pro
             styles.barFill,
             {
               width: `${progress * 100}%`,
-              backgroundColor: ledOn ? '#FF5722' : '#4CAF50',
+              backgroundColor: exceeded ? '#FF5722' : '#4CAF50',
             },
           ]}
         />
@@ -40,23 +41,18 @@ export default function VoltageCard({voltage, threshold, ledOn, lastUpdate}: Pro
       </View>
       <View style={styles.barLabels}>
         <Text style={styles.barLabel}>0 V</Text>
-        <Text style={styles.thresholdLabel}>阈值 {threshold.toFixed(2)}V</Text>
+        <Text style={styles.thresholdLabel}>阈值 {threshold.toFixed(3)}V</Text>
         <Text style={styles.barLabel}>3.3 V</Text>
       </View>
 
-      {/* LED 状态 */}
-      <View style={[styles.ledBadge, {backgroundColor: ledOn ? '#FF5722' : '#455A64'}]}>
-        <View style={[styles.ledDot, {backgroundColor: ledOn ? '#FFCCBC' : '#607D8B'}]} />
-        <Text style={styles.ledText}>
-          LED {ledOn ? '亮 ▲' : '灭 ▼'}
-          {'  '}
-          {voltage !== null
-            ? ledOn
-              ? `${voltage.toFixed(3)} > ${threshold.toFixed(3)} V`
-              : `${voltage.toFixed(3)} ≤ ${threshold.toFixed(3)} V`
-            : ''}
-        </Text>
-      </View>
+      {/* 超阈值提示 */}
+      {exceeded && (
+        <View style={styles.alertBadge}>
+          <Text style={styles.alertText}>
+            ⚠ 超阈值  {voltage!.toFixed(3)} {'>'} {threshold.toFixed(3)} V
+          </Text>
+        </View>
+      )}
 
       {lastUpdate && (
         <Text style={styles.updateTime}>
@@ -82,7 +78,6 @@ const styles = StyleSheet.create({
   voltageText: {
     fontSize: 52,
     fontWeight: 'bold',
-    color: '#1565C0',
     textAlign: 'center',
     fontFamily: 'monospace',
   },
@@ -110,14 +105,12 @@ const styles = StyleSheet.create({
   },
   barLabel: {fontSize: 11, color: '#999'},
   thresholdLabel: {fontSize: 11, color: '#FF9800', fontWeight: 'bold'},
-  ledBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  alertBadge: {
+    backgroundColor: '#FF5722',
     borderRadius: 8,
     padding: 10,
-    gap: 8,
+    alignItems: 'center',
   },
-  ledDot: {width: 14, height: 14, borderRadius: 7},
-  ledText: {color: '#fff', fontWeight: '600', fontSize: 13},
+  alertText: {color: '#fff', fontWeight: '600', fontSize: 13},
   updateTime: {fontSize: 10, color: '#bbb', marginTop: 6, textAlign: 'right'},
 });

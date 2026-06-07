@@ -22,7 +22,7 @@ export default function ThresholdControl({
   onThresholdChange,
   onAlertToggle,
 }: Props) {
-  const [inputText, setInputText] = useState(threshold.toFixed(2));
+  const [inputText, setInputText] = useState(threshold.toFixed(3));
 
   const handleApply = () => {
     const val = parseFloat(inputText);
@@ -31,12 +31,12 @@ export default function ThresholdControl({
       return;
     }
     onThresholdChange(parseFloat(val.toFixed(3)));
-    setInputText(val.toFixed(2));
+    setInputText(val.toFixed(3));
   };
 
   const quickSet = (v: number) => {
     onThresholdChange(v);
-    setInputText(v.toFixed(2));
+    setInputText(v.toFixed(3));
   };
 
   return (
@@ -81,7 +81,7 @@ export default function ThresholdControl({
       </View>
 
       <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>超阈值时提示音+振动</Text>
+        <Text style={styles.switchLabel}>超阈值时提示音</Text>
         <Switch value={alertEnabled} onValueChange={onAlertToggle} />
       </View>
     </View>

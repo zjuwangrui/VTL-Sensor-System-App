@@ -27,7 +27,7 @@ import {
   stopServer,
   SensorData,
 } from './src/services/TcpServer';
-import {initAudio, playAlert} from './src/services/AudioService';
+import {initAudio, playAlert, stopAlert} from './src/services/AudioService';
 import StatusLog from './src/components/StatusLog';
 import VoltageCard from './src/components/VoltageCard';
 import ThresholdControl from './src/components/ThresholdControl';
@@ -40,7 +40,6 @@ const MAX_LOGS = 60;
 
 export default function App() {
   const [voltage, setVoltage] = useState<number | null>(null);
-  const [ledOn, setLedOn] = useState(false);
   const [threshold, setThreshold] = useState(DEFAULT_THRESHOLD);
   const [alertEnabled, setAlertEnabled] = useState(true);
   const [myIp, setMyIp] = useState('--');
@@ -49,9 +48,12 @@ export default function App() {
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
 
-  // Ref for threshold so TcpServer callback always reads the latest value
   const thresholdRef = useRef(threshold);
   const alertEnabledRef = useRef(alertEnabled);
+  // 防止每秒重复播放：记录上次播放时间
+  const lastAlertRef = useRef(0);
+  const wasAboveRef = useRef(false);
+  const ALERT_COOLDOWN_MS = 4000;
 
   useEffect(() => {
     thresholdRef.current = threshold;
@@ -74,7 +76,7 @@ export default function App() {
     addLog('系统启动');
     addLog('正在初始化音频模块...');
     initAudio();
-    addLog('✓ 音频模块就绪（振动）');
+    addLog('✓ 音频模块就绪');
 
     addLog('正在获取手机IP...');
     Network.getIpAddressAsync()
@@ -94,13 +96,32 @@ export default function App() {
 
   const handleSensorData = useCallback((data: SensorData) => {
     setVoltage(data.voltage);
-    setLedOn(data.led);
     setLastUpdate(new Date());
 
-    if (data.led && alertEnabledRef.current) {
-      playAlert();
+    const above = data.voltage > thresholdRef.current;
+
+    if (above && alertEnabledRef.current) {
+      // 超阈值：首次触发或冷却结束后播放
+      const now = Date.now();
+      if (now - lastAlertRef.current > ALERT_COOLDOWN_MS) {
+        lastAlertRef.current = now;
+        addLog(
+          `⚠ 超阈值: ${data.voltage.toFixed(3)} V > ${thresholdRef.current.toFixed(3)} V`,
+        );
+        playAlert(
+          () => addLog('♪ 提示音播放中...'),
+          () => addLog('✓ 提示音播放完毕'),
+          () => addLog('⚠ 超阈值（未找到音频文件 songbie_render.wav）'),
+        );
+      }
+    } else if (!above && wasAboveRef.current) {
+      // 从超阈值跌回正常：立即停止音乐
+      stopAlert();
+      addLog(`✓ 恢复正常: ${data.voltage.toFixed(3)} V ≤ ${thresholdRef.current.toFixed(3)} V，已停止提示音`);
     }
-  }, []);
+
+    wasAboveRef.current = above;
+  }, [addLog]);
 
   const handleToggleServer = useCallback(() => {
     if (serverRunning) {
@@ -154,7 +175,6 @@ export default function App() {
         <VoltageCard
           voltage={voltage}
           threshold={threshold}
-          ledOn={ledOn}
           lastUpdate={lastUpdate}
         />
 
